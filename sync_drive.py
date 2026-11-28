@@ -27,29 +27,45 @@ def format_size(size_bytes):
         return f"{size_bytes / (1024 ** 3):.2f} GB"
 
 
+def clean_title_prefix(text):
+    cleaned = re.sub(r"[\s\-–—._:|]+$", "", text)
+    cleaned = re.sub(r"^[\s\-–—._:|]+", "", cleaned)
+    return re.sub(r"\s{2,}", " ", cleaned).strip()
+
+
 def parse_subtitle_filename(filename):
     """
-    උදා: '#Cult (2026) English Subtitle.srt'
-    -> name: '#Cult (2026)'
-    -> language: 'English'
+    - TV Series (උදා: 'Dark S03E01 English Subtitle.srt' හෝ 'Dark.S03.Sinhala.srt'):
+      -> name: 'Dark S03'
+    - Movie (උදා: '#Cult (2026) English Subtitle.srt'):
+      -> name: '#Cult (2026)'
+    - language: 'English' හෝ 'Sinhala'
     """
-    year_match = re.search(r"^(.*?\(\d{4}\))", filename)
-    if year_match:
-        movie_name = year_match.group(1).strip()
-        remainder = filename[year_match.end() :]
+    base_name = os.path.splitext(filename)[0]
+
+    season_match = re.search(r"\b(S\d{1,2})(?:E\d{1,3})?\b", base_name, re.IGNORECASE)
+    if season_match:
+        series_part = clean_title_prefix(base_name[: season_match.start()].replace(".", " "))
+        season_part = season_match.group(1).upper()
+        title_name = f"{series_part} {season_part}".strip() if series_part else season_part
+        remainder = base_name[season_match.end() :]
     else:
-        base_name = os.path.splitext(filename)[0]
-        movie_name = base_name.strip()
-        remainder = ""
+        year_match = re.search(r"^(.*?\(\d{4}\))", base_name)
+        if year_match:
+            title_name = clean_title_prefix(year_match.group(1))
+            remainder = base_name[year_match.end() :]
+        else:
+            title_name = clean_title_prefix(base_name)
+            remainder = ""
 
     lang_match = re.search(r"\b(Sinhala|English)\b", remainder, re.IGNORECASE)
     if lang_match:
         language = lang_match.group(1).capitalize()
     else:
-        lang_fallback = re.search(r"\b(Sinhala|English)\b", filename, re.IGNORECASE)
+        lang_fallback = re.search(r"\b(Sinhala|English)\b", base_name, re.IGNORECASE)
         language = lang_fallback.group(1).capitalize() if lang_fallback else "Unknown"
 
-    return movie_name, language
+    return title_name, language
 
 
 def send_telegram_message(bot_token, chat_id, text):
@@ -107,8 +123,8 @@ def main():
             break
 
     new_rows_to_append = []
-    new_movies_ordered = []
-    seen_new_movies = set()
+    unique_new_titles = []
+    seen_new_titles = set()
 
     for f in all_files:
         if f.get("mimeType") == "application/vnd.google-apps.folder":
@@ -116,22 +132,22 @@ def main():
 
         file_id = f.get("id", "").strip()
         raw_name = f.get("name", "")
-        movie_name, language = parse_subtitle_filename(raw_name)
+        title_name, language = parse_subtitle_filename(raw_name)
         file_size = format_size(f.get("size"))
 
         already_in_sheet = (
             file_id in existing_file_ids
-            or (movie_name, language) in existing_name_lang
+            or (title_name, language) in existing_name_lang
         )
 
         if not already_in_sheet:
-            new_rows_to_append.append([file_id, movie_name, language, file_size])
+            new_rows_to_append.append([file_id, title_name, language, file_size])
             existing_file_ids.add(file_id)
-            existing_name_lang.add((movie_name, language))
+            existing_name_lang.add((title_name, language))
 
-            if movie_name not in seen_new_movies:
-                seen_new_movies.add(movie_name)
-                new_movies_ordered.append(movie_name)
+            if title_name not in seen_new_titles:
+                seen_new_titles.add(title_name)
+                unique_new_titles.append(title_name)
 
     if new_rows_to_append:
         start_row = len(existing_values) + 1
@@ -140,8 +156,11 @@ def main():
         end_row = start_row + len(new_rows_to_append) - 1
         ws.update(values=new_rows_to_append, range_name=f"A{start_row}:D{end_row}")
 
-    for movie in new_movies_ordered:
-        msg = f"🎬 New 1 Movie Added Google Sheet! 😊\n\n{movie}"
+    batch_size = 20
+    for i in range(0, len(unique_new_titles), batch_size):
+        batch = unique_new_titles[i : i + batch_size]
+        titles_list = "\n".join(batch)
+        msg = f"🎬 New {len(batch)} Added Google Sheet! 😊\n\n{titles_list}"
         send_telegram_message(bot_token, chat_id, msg)
 
 
