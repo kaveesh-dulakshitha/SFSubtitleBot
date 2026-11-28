@@ -106,7 +106,7 @@ def main():
         if not page_token:
             break
 
-    parsed_rows = []
+    new_rows_to_append = []
     new_movies_ordered = []
     seen_new_movies = set()
 
@@ -114,28 +114,31 @@ def main():
         if f.get("mimeType") == "application/vnd.google-apps.folder":
             continue
 
-        file_id = f.get("id", "")
+        file_id = f.get("id", "").strip()
         raw_name = f.get("name", "")
         movie_name, language = parse_subtitle_filename(raw_name)
         file_size = format_size(f.get("size"))
 
-        parsed_rows.append([file_id, movie_name, language, file_size])
-
-        is_new_file = (
-            file_id not in existing_file_ids
-            and (movie_name, language) not in existing_name_lang
+        already_in_sheet = (
+            file_id in existing_file_ids
+            or (movie_name, language) in existing_name_lang
         )
-        if is_new_file and movie_name not in seen_new_movies:
-            seen_new_movies.add(movie_name)
-            new_movies_ordered.append(movie_name)
 
-    parsed_rows.sort(key=lambda r: (r[1].lower(), r[2].lower()))
+        if not already_in_sheet:
+            new_rows_to_append.append([file_id, movie_name, language, file_size])
+            existing_file_ids.add(file_id)
+            existing_name_lang.add((movie_name, language))
 
-    max_row = max(len(existing_values), len(parsed_rows) + 1, 2)
-    ws.batch_clear([f"A2:D{max_row}"])
+            if movie_name not in seen_new_movies:
+                seen_new_movies.add(movie_name)
+                new_movies_ordered.append(movie_name)
 
-    if parsed_rows:
-        ws.update(values=parsed_rows, range_name=f"A2:D{len(parsed_rows) + 1}")
+    if new_rows_to_append:
+        start_row = len(existing_values) + 1
+        if start_row < 2:
+            start_row = 2
+        end_row = start_row + len(new_rows_to_append) - 1
+        ws.update(values=new_rows_to_append, range_name=f"A{start_row}:D{end_row}")
 
     for movie in new_movies_ordered:
         msg = f"🎬 New 1 Movie Added Google Sheet! 😊\n\n{movie}"
