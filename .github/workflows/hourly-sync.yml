@@ -1,8 +1,8 @@
-name: Hourly Drive to Sheet Sync
+name: Daily Drive to Sheet Sync
 
 on:
   schedule:
-    - cron: "0 * * * *"
+    - cron: "30 18 * * *"
   workflow_dispatch:
 
 jobs:
