@@ -94,14 +94,6 @@ def main():
     ws = gc.open_by_key(sheet_id).sheet1
     existing_values = ws.get_all_values()
 
-    existing_file_ids = set()
-    existing_name_lang = set()
-    for row in existing_values[1:]:
-        if len(row) >= 1 and row[0].strip():
-            existing_file_ids.add(row[0].strip())
-        if len(row) >= 3 and (row[1].strip() or row[2].strip()):
-            existing_name_lang.add((row[1].strip(), row[2].strip()))
-
     query = f"'{folder_id}' in parents and trashed = false"
     all_files = []
     page_token = None
@@ -122,39 +114,57 @@ def main():
         if not page_token:
             break
 
-    new_rows_to_append = []
-    unique_new_titles = []
-    seen_new_titles = set()
-
+    drive_files_map = {}
     for f in all_files:
         if f.get("mimeType") == "application/vnd.google-apps.folder":
             continue
-
-        file_id = f.get("id", "").strip()
-        raw_name = f.get("name", "")
-        title_name, language = parse_subtitle_filename(raw_name)
+        fid = f.get("id", "").strip()
+        if not fid:
+            continue
+        title_name, language = parse_subtitle_filename(f.get("name", ""))
         file_size = format_size(f.get("size"))
+        drive_files_map[fid] = [fid, title_name, language, file_size]
 
-        already_in_sheet = (
-            file_id in existing_file_ids
-            or (title_name, language) in existing_name_lang
-        )
+    kept_rows = []
+    seen_in_sheet = set()
+    previous_sheet_titles = set()
 
-        if not already_in_sheet:
-            new_rows_to_append.append([file_id, title_name, language, file_size])
-            existing_file_ids.add(file_id)
-            existing_name_lang.add((title_name, language))
+    for row in existing_values[1:]: 
+        if not row or not row[0].strip():
+            continue
+        old_fid = row[0].strip()
+        if len(row) >= 2 and row[1].strip():
+            previous_sheet_titles.add(row[1].strip())
 
-            if title_name not in seen_new_titles:
+        if old_fid in drive_files_map and old_fid not in seen_in_sheet:
+            
+            kept_rows.append(drive_files_map[old_fid])
+            seen_in_sheet.add(old_fid)
+
+    newly_added_rows = []
+    unique_new_titles = []
+    seen_new_titles = set()
+
+    for fid, row_data in drive_files_map.items():
+        if fid not in seen_in_sheet:
+            newly_added_rows.append(row_data)
+            seen_in_sheet.add(fid)
+
+            title_name = row_data[1]
+            if title_name not in previous_sheet_titles and title_name not in seen_new_titles:
                 seen_new_titles.add(title_name)
                 unique_new_titles.append(title_name)
 
-    if new_rows_to_append:
-        start_row = len(existing_values) + 1
-        if start_row < 2:
-            start_row = 2
-        end_row = start_row + len(new_rows_to_append) - 1
-        ws.update(values=new_rows_to_append, range_name=f"A{start_row}:D{end_row}")
+    final_rows = kept_rows + newly_added_rows
+
+    old_row_count = len(existing_values)
+    new_row_count = len(final_rows) + 1
+
+    if final_rows:
+        ws.update(values=final_rows, range_name=f"A2:D{new_row_count}")
+
+    if old_row_count > new_row_count:
+        ws.batch_clear([f"A{new_row_count + 1}:D{old_row_count}"])
 
     batch_size = 20
     for i in range(0, len(unique_new_titles), batch_size):
